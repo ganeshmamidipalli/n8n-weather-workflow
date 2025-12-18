@@ -1,0 +1,316 @@
+{
+  "name": "Daily Weather Data Collection and Email Alert System",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "3ebddc9f-5874-48df-a2dd-00885126795e",
+      "name": "Daily Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        4400,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "id-1",
+              "name": "openWeatherApiKey",
+              "value": "7eda40c9ea3d3e8131a4e6bde2d4ce72",
+              "type": "string"
+            },
+            {
+              "id": "id-2",
+              "name": "cities",
+              "value": "London,New York,Tokyo,Sydney,Paris",
+              "type": "string"
+            },
+            {
+              "id": "id-3",
+              "name": "supabaseTableName",
+              "value": "weather_logs",
+              "type": "string"
+            },
+            {
+              "id": "id-4",
+              "name": "emailRecipient",
+              "value": "ganeshhemanth@gmail.com",
+              "type": "string"
+            },
+            {
+              "id": "id-5",
+              "name": "maxRetries",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "id-6",
+              "name": "retryDelaySeconds",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "id-7",
+              "name": "additionalMetrics",
+              "value": "visibility,feels_like,clouds,uv_index",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "3dd5d091-5e6b-414d-b9d7-9b0bcc11bcc3",
+      "name": "Workflow Configuration",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4624,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.openweathermap.org/data/2.5/weather?q={{ $json.city }}&appid={{ $('Workflow Configuration').first().json.openWeatherApiKey }}&units=metric",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "2c074ad7-df24-41f5-adfe-e2191d959929",
+      "name": "Fetch Weather from OpenWeather",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        5072,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Extract and clean weather data from OpenWeather API response\nconst item = $input.item.json;\n\n// Extract relevant weather information including additional metrics\nconst cleanedItem = {\n  temperature: item.main?.temp,\n  humidity: item.main?.humidity,\n  pressure: item.main?.pressure,\n  weather_description: item.weather?.[0]?.description,\n  wind_speed: item.wind?.speed,\n  wind_direction: item.wind?.deg,\n  feels_like: item.main?.feels_like,\n  visibility: item.visibility,\n  clouds_coverage: item.clouds?.all,\n  timestamp: new Date().toISOString(),\n  city: item.name,\n  country: item.sys?.country\n};\n\nreturn { json: cleanedItem };"
+      },
+      "id": "ad0127f5-26eb-479d-9906-86d56d4f5cdd",
+      "name": "Clean Weather Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5296,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate weather alerts and summary based on conditions\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const data = item.json;\n  \n  // Initialize alert variables\n  let alerts = [];\n  let alertLevel = 'normal';\n  let hasAlerts = false;\n  \n  // Check for precipitation (using weather description)\n  const description = (data.weather_description || '').toLowerCase();\n  if (description.includes('rain') || description.includes('drizzle') || description.includes('shower')) {\n    alerts.push('Precipitation detected: ' + data.weather_description);\n    hasAlerts = true;\n    if (description.includes('heavy') || description.includes('thunderstorm')) {\n      alertLevel = 'critical';\n    } else if (alertLevel !== 'critical') {\n      alertLevel = 'warning';\n    }\n  }\n  \n  // Check for heat conditions (temperature above 30°C)\n  if (data.temperature > 30) {\n    alerts.push(`High temperature alert: ${data.temperature}°C`);\n    hasAlerts = true;\n    if (data.temperature > 35) {\n      alertLevel = 'critical';\n    } else if (alertLevel !== 'critical') {\n      alertLevel = 'warning';\n    }\n  }\n  \n  // Check for frost conditions (temperature below 0°C)\n  if (data.temperature < 0) {\n    alerts.push(`Frost alert: ${data.temperature}°C`);\n    hasAlerts = true;\n    if (data.temperature < -5) {\n      alertLevel = 'critical';\n    } else if (alertLevel !== 'critical') {\n      alertLevel = 'warning';\n    }\n  }\n  \n  // Generate summary\n  let summary = '';\n  if (hasAlerts) {\n    summary = alerts.join('. ');\n  } else {\n    summary = 'No weather alerts. Conditions are normal.';\n  }\n  \n  // Create result object with all original data plus alert information\n  const result = {\n    ...data,\n    has_alerts: hasAlerts,\n    alert_level: alertLevel,\n    alert_type: hasAlerts ? alerts.join('; ') : 'none',\n    summary: summary,\n    alerts_count: alerts.length\n  };\n  \n  results.push({ json: result });\n}\n\nreturn results;"
+      },
+      "id": "d145837a-0c04-4441-ba58-aa6951225d4f",
+      "name": "Generate Alert and Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5520,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://kumdlouynhdgvyjhqwrj.supabase.co/rest/v1/weather_logs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt1bWRsb3V5bmhkZ3Z5amhxd3JqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYwNzUzNjMsImV4cCI6MjA4MTY1MTM2M30.m3-RmnGk4_1QXBAf6VUBeAa4ds2saw1QQGtdV3NzPDA"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imt1bWRsb3V5bmhkZ3Z5amhxd3JqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYwNzUzNjMsImV4cCI6MjA4MTY1MTM2M30.m3-RmnGk4_1QXBAf6VUBeAa4ds2saw1QQGtdV3NzPDA"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"run_at\": \"{{ $now.toISO() }}\",\n  \"city\": \"{{ $json.city }}\",\n  \"temperature\": {{ $json.temperature }},\n  \"temperature_unit\": \"C\",\n  \"condition\": \"{{ $json.weather_description }}\",\n  \"humidity\": {{ $json.humidity }},\n  \"wind_speed\": {{ $json.wind_speed }},\n  \"alert_type\": \"{{ $json.alert_type }}\",\n  \"raw_response\": {{ JSON.stringify($json) }}\n}",
+        "options": {}
+      },
+      "id": "57bbb8b1-563f-4265-8b60-19afd46d5061",
+      "name": "Insert into Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        5744,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "writeganeshhemanth@gmail.com",
+        "toEmail": "={{ $('Workflow Configuration').first().json.emailRecipient }}",
+        "subject": "=Daily Weather Report for Multiple Cities - {{ $now.format('MMMM dd, yyyy') }}",
+        "html": "=<html>\n<head>\n  <style>\n    body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }\n    .container { max-width: 800px; margin: 0 auto; padding: 20px; }\n    .header { background-color: #4CAF50; color: white; padding: 20px; text-align: center; border-radius: 5px; }\n    .content { background-color: #f9f9f9; padding: 20px; margin-top: 20px; border-radius: 5px; }\n    .city-section { background-color: white; margin: 20px 0; padding: 20px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }\n    .city-header { font-size: 24px; color: #4CAF50; margin-bottom: 15px; border-bottom: 2px solid #4CAF50; padding-bottom: 10px; }\n    .weather-item { margin: 10px 0; padding: 10px; background-color: #f9f9f9; border-left: 4px solid #4CAF50; }\n    .alert-box { background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; }\n    .alert-critical { background-color: #f8d7da; border-left: 4px solid #dc3545; }\n    .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }\n  </style>\n</head>\n<body>\n  <div class=\"container\">\n    <div class=\"header\">\n      <h1>Daily Weather Report</h1>\n      <p>Multiple Cities Weather Summary</p>\n      <p>{{ $now.format('MMMM dd, yyyy') }}</p>\n    </div>\n    \n    <div class=\"content\">\n      {{ $('Generate Alert and Summary').all().map(item => `\n        <div class=\"city-section\">\n          <div class=\"city-header\">\n            ${item.json.city}, ${item.json.country}\n          </div>\n          \n          <div class=\"weather-item\">\n            <strong>🌡️ Temperature:</strong> ${item.json.temperature}°C\n          </div>\n          \n          <div class=\"weather-item\">\n            <strong>💧 Humidity:</strong> ${item.json.humidity}%\n          </div>\n          \n          <div class=\"weather-item\">\n            <strong>💨 Wind Speed:</strong> ${item.json.wind_speed} m/s\n          </div>\n          \n          <div class=\"weather-item\">\n            <strong>🔽 Pressure:</strong> ${item.json.pressure} hPa\n          </div>\n          \n          <div class=\"weather-item\">\n            <strong>☁️ Condition:</strong> ${item.json.weather_description}\n          </div>\n          \n          ${item.json.has_alerts ? `<div class=\"alert-box ${item.json.alert_level === 'critical' ? 'alert-critical' : ''}\"><h3>⚠️ Weather Alerts</h3><p><strong>Alert Level:</strong> ${item.json.alert_level.toUpperCase()}</p><p>${item.json.summary}</p></div>` : '<div class=\"weather-item\"><strong>✅ Status:</strong> No weather alerts. Conditions are normal.</div>'}\n        </div>\n      `).join('') }}\n    </div>\n    \n    <div class=\"footer\">\n      <p>This is an automated weather report generated by your n8n workflow.</p>\n      <p>Report generated at {{ $now.format('HH:mm:ss') }}</p>\n    </div>\n  </div>\n</body>\n</html>",
+        "options": {}
+      },
+      "id": "dc70c6fe-655a-4cd3-bf6e-8dfcce7cfb64",
+      "name": "Send Daily Weather Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        6192,
+        864
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "99AywRmL8A52jnb2",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split comma-separated cities into individual items\nconst config = $('Workflow Configuration').first().json;\nconst cities = config.cities.split(',').map(city => city.trim());\n\nconst items = cities.map(city => ({\n  json: {\n    ...config,\n    city: city\n  }\n}));\n\nreturn items;"
+      },
+      "id": "2d1fe139-d2c9-4b6b-b5f5-1e73f42b2845",
+      "name": "Split Cities into Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4848,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate all city weather data into a single summary for email\nconst items = $input.all();\n\nif (items.length === 0) {\n  return [{ json: { cities: [], summary: 'No weather data available' } }];\n}\n\nconst citiesData = [];\nlet totalAlerts = 0;\nlet criticalAlerts = 0;\nlet warningAlerts = 0;\n\nfor (const item of items) {\n  const data = item.json;\n  \n  citiesData.push({\n    city: data.city,\n    country: data.country,\n    temperature: data.temperature,\n    humidity: data.humidity,\n    pressure: data.pressure,\n    weather_description: data.weather_description,\n    wind_speed: data.wind_speed,\n    has_alerts: data.has_alerts,\n    alert_level: data.alert_level,\n    alert_type: data.alert_type,\n    summary: data.summary,\n    alerts_count: data.alerts_count\n  });\n  \n  if (data.has_alerts) {\n    totalAlerts++;\n    if (data.alert_level === 'critical') {\n      criticalAlerts++;\n    } else if (data.alert_level === 'warning') {\n      warningAlerts++;\n    }\n  }\n}\n\n// Calculate average temperature\nconst avgTemp = citiesData.reduce((sum, city) => sum + city.temperature, 0) / citiesData.length;\n\n// Generate overall summary\nlet overallSummary = `Weather data collected for ${citiesData.length} cities. `;\nif (totalAlerts > 0) {\n  overallSummary += `${totalAlerts} cities have weather alerts (${criticalAlerts} critical, ${warningAlerts} warnings). `;\n} else {\n  overallSummary += 'No weather alerts across all cities. ';\n}\noverallSummary += `Average temperature: ${avgTemp.toFixed(1)}°C.`;\n\nreturn [{\n  json: {\n    cities: citiesData,\n    total_cities: citiesData.length,\n    total_alerts: totalAlerts,\n    critical_alerts: criticalAlerts,\n    warning_alerts: warningAlerts,\n    average_temperature: parseFloat(avgTemp.toFixed(1)),\n    summary: overallSummary,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "9b4cd9f8-ef4e-4eb8-9e2d-42a351dfd12f",
+      "name": "Aggregate All City Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5968,
+        864
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Trigger": {
+      "main": [
+        [
+          {
+            "node": "Workflow Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Weather from OpenWeather": {
+      "main": [
+        [
+          {
+            "node": "Clean Weather Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Weather Data": {
+      "main": [
+        [
+          {
+            "node": "Generate Alert and Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Alert and Summary": {
+      "main": [
+        [
+          {
+            "node": "Insert into Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Configuration": {
+      "main": [
+        [
+          {
+            "node": "Split Cities into Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Cities into Items": {
+      "main": [
+        [
+          {
+            "node": "Fetch Weather from OpenWeather",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert into Supabase": {
+      "main": [
+        [
+          {
+            "node": "Aggregate All City Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate All City Results": {
+      "main": [
+        [
+          {
+            "node": "Send Daily Weather Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
